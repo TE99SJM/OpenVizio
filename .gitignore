@@ -8,3 +8,6 @@ venv/
 *.log
 *.pem
 *.key
+
+photos/
+state/

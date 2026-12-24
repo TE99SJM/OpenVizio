@@ -17,6 +17,7 @@ logger = logging.getLogger("family-tv")
 import asyncio
 from contextlib import asynccontextmanager
 from home_redirect import monitor
+from slideshow import router as slideshow_router
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -36,7 +37,7 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="Family TV", lifespan=lifespan)
 
-WEB_DIR = Path("/app/web")
+WEB_DIR = Path(os.getenv("FAMILY_TV_WEB_DIR", "/app/web"))
 TV_HOST = os.getenv("VIZIO_HOST", "192.0.2.10")
 TV_TOKEN = os.getenv("VIZIO_TOKEN", "")
 
@@ -172,6 +173,8 @@ async def launch_application(request: LaunchRequest):
 async def home():
     return FileResponse(WEB_DIR / "index.html")
 
+
+app.include_router(slideshow_router)
 
 # Serve app icons/catalog and other static files.
 # Registered last so API routes take precedence.

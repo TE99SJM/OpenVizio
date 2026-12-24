@@ -230,6 +230,14 @@ footer {
     grid-template-columns: 1fr;
   }
 }
+#slideshow {
+  position: fixed; inset: 0; z-index: 100; background: #000;
+  display: flex; align-items: center; justify-content: center;
+}
+#slideshow img { width: 100%; height: 100%; object-fit: contain; }
+#slideshow-exit { position: absolute; bottom: 1rem; right: 1rem;
+  opacity: 0; transition: opacity .2s; }
+#slideshow:hover #slideshow-exit, #slideshow-exit:focus { opacity: 1; }
 </style>
 </head>
 
@@ -239,6 +247,7 @@ footer {
   <h1 id="heading">Welcome Home</h1>
 
   <div class="toolbar">
+    <button id="settingsButton" class="action">Settings</button>
     <button id="backButton" class="action hidden">
       Back
     </button>
@@ -281,6 +290,10 @@ footer {
   </p>
 </section>
 
+<section id="slideshow" class="hidden" aria-label="Photo slideshow">
+  <img id="slideImage" alt="">
+  <button id="slideshow-exit" class="action" type="button">Back to Home</button>
+</section>
 <footer id="status" role="status" aria-live="polite">
   Loading applications...
 </footer>
@@ -619,6 +632,7 @@ function render() {
   });
 
   if (screen === "home") {
+    grid.appendChild(makeButton("Slideshow", () => startSlideshow(false), "tile special"));
     grid.appendChild(
       makeButton(
         "All Apps",
@@ -1019,6 +1033,13 @@ function getRemoteKey(event) {
 let lastSelectionKey = 0;
 
 document.addEventListener("keydown", event => {
+  if (slideActive) {
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    stopSlideshow();
+    return;
+  }
+  markActivity();
 
   const tag = document.activeElement?.tagName || "";
 
@@ -1222,6 +1243,103 @@ async function initialize() {
     focusFirst();
   }
 }
+
+// Slideshow runs entirely inside the visible launcher, never launches the TV
+// browser or changes the current TV app. A native app/cast remains untouched.
+const IDLE_MS = 3 * 60 * 1000;
+let lastActivity = Date.now(), slideActive = false, slidePending = false;
+let slideGeneration = 0, slideTimer = null, slideUrls = [], slideIndex = 0;
+let slideInterval = 10000, previousFocus = null, slideFailures = 0;
+function markActivity() { lastActivity = Date.now(); }
+function eligible() {
+  return !document.hidden && screen === "home" && !editing && !launching;
+}
+function stopSlideshow() {
+  slideGeneration++;
+  slideActive = false;
+  slidePending = false;
+  clearTimeout(slideTimer);
+  const image = $("slideImage");
+  image.onload = image.onerror = null;
+  image.removeAttribute("src");
+  $("slideshow").classList.add("hidden");
+  markActivity();
+  if (previousFocus && previousFocus.isConnected) focusElement(previousFocus);
+  else focusFirst();
+}
+function showNextSlide(generation) {
+  if (!slideActive || generation !== slideGeneration) return;
+  if (document.hidden) { stopSlideshow(); return; }
+  const image = $("slideImage");
+  const url = slideUrls[slideIndex++ % slideUrls.length];
+  let done = false;
+  function next(delay) {
+    if (done || generation !== slideGeneration || !slideActive) return;
+    done = true;
+    clearTimeout(slideTimer);
+    slideTimer = setTimeout(() => showNextSlide(generation), delay);
+  }
+  image.onload = () => { slideFailures = 0; next(slideInterval); };
+  image.onerror = () => {
+    if (++slideFailures >= Math.min(5, slideUrls.length)) {
+      stopSlideshow();
+      setStatus("Photos unavailable. Check the drive connection in Settings.");
+      return;
+    }
+    next(Math.max(1500, slideInterval / 4));
+  };
+  // A missing network response must not stall the slideshow.
+  slideTimer = setTimeout(() => next(slideInterval), 15000);
+  image.src = url;
+}
+async function startSlideshow(automatic) {
+  if (slideActive || slidePending || !eligible()) return;
+  const activity = lastActivity;
+  slidePending = true;
+  const generation = ++slideGeneration;
+  try {
+    const response = await fetch("/api/slideshow", {cache: "no-store"});
+    if (!response.ok) throw new Error("Photo source unavailable");
+    const result = await response.json();
+    if (generation !== slideGeneration || !eligible() ||
+        (automatic && lastActivity !== activity)) return;
+    if (!result.enabled || !Array.isArray(result.photos) || !result.photos.length) {
+      if (!automatic) setStatus("No photos available. Connect a drive in Settings.");
+      return;
+    }
+    slideUrls = result.photos;
+    slideIndex = 0;
+    slideFailures = 0;
+    slideInterval = Math.max(3000, Math.min(120000, Number(result.interval_seconds || 10) * 1000));
+    previousFocus = document.activeElement;
+    slideActive = true;
+    $("slideshow").classList.remove("hidden");
+    // The focus is not moved to a hidden overlay button; the whole overlay
+    // accepts the next remote key or tap to return to Home.
+    showNextSlide(generation);
+  } catch (error) {
+    if (!automatic) setStatus("Slideshow unavailable. Check Settings.");
+  } finally {
+    if (generation === slideGeneration) {
+      slidePending = false;
+      if (!slideActive) markActivity();
+    }
+  }
+}
+["pointerdown", "pointermove", "touchstart", "wheel", "input"].forEach(type =>
+  document.addEventListener(type, markActivity, {passive: true})
+);
+$("slideshow").addEventListener("click", stopSlideshow);
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden && (slideActive || slidePending)) stopSlideshow();
+  markActivity();
+});
+window.addEventListener("focus", markActivity);
+$("settingsButton").onclick = () => { window.location.href = "/settings.html"; };
+setInterval(() => {
+  if (eligible() && !slideActive && !slidePending && Date.now() - lastActivity >= IDLE_MS)
+    startSlideshow(true);
+}, 1000);
 
 initialize();
 

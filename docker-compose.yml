@@ -9,5 +9,12 @@ services:
       VIZIO_HOST: "${VIZIO_HOST:?Set VIZIO_HOST in .env}"
       VIZIO_TOKEN: "${VIZIO_TOKEN:?Set VIZIO_TOKEN in .env}"
       FAMILY_TV_URL: "${FAMILY_TV_URL:?Set FAMILY_TV_URL in .env}"
+      SLIDESHOW_ADMIN_TOKEN: "${SLIDESHOW_ADMIN_TOKEN:-}"
+      SLIDESHOW_SMB_HOSTS: "${SLIDESHOW_SMB_HOSTS:-}"
     volumes:
       - ./web:/app/web:ro
+      - ${SLIDESHOW_HOST_PHOTOS:-./photos}:/photo-drives:ro
+      - slideshow-state:/state
+
+volumes:
+  slideshow-state:

@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OpenVizio Settings</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#101820;color:#fff;font:17px Arial,sans-serif;padding:24px}
+main{max-width:740px;margin:auto}
+h1{font-size:2rem}h2{font-size:1.35rem}
+section{padding:20px;background:#21313f;border-radius:12px;margin:16px 0}
+label{display:block;margin:14px 0 5px}
+input,select,button,a{font:inherit}
+input:not([type=checkbox]),select{width:100%;background:white;color:#111;padding:12px;border-radius:7px;border:1px solid #98a5b1}
+button,.link{display:inline-block;background:#36536c;color:white;border:2px solid #8294a5;border-radius:8px;padding:12px 16px;margin:10px 7px 0 0;cursor:pointer;text-decoration:none}
+button:focus,input:focus,select:focus,a:focus{outline:3px solid #ffca28;outline-offset:3px}
+button:disabled{opacity:.5}
+small,p{line-height:1.5}
+#status{padding:12px;background:#304456;border-radius:8px;min-height:45px;white-space:pre-wrap}
+[hidden]{display:none !important}
+#directoryList button{display:block;width:100%;text-align:left;overflow-wrap:anywhere}
+</style>
+</head>
+<body><main>
+<a class="link" href="/">← Home</a>
+<h1>OpenVizio Settings</h1>
+<p>Connect a photo source for the TV from your phone or computer. Changes apply to the launcher on every device.</p>
+<section id="access">
+<h2>Unlock settings</h2>
+<form id="unlock">
+<label for="token">Settings access token</label>
+<input id="token" type="password" autocomplete="off" required>
+<button>Unlock</button>
+</form>
+<small>Use the token set by the server administrator. Configure over a trusted private network or HTTPS. Do not expose this launcher to the public internet.</small>
+</section>
+<section id="configuration" hidden>
+<h2>Slideshow source</h2>
+<form id="sourceForm">
+<label><input type="checkbox" id="enabled"> Enable slideshow (automatic after 3 minutes on the Home screen)</label>
+<label for="kind">Connect external data</label>
+<select id="kind"><option value="mounted">Mounted drive / NAS folder</option><option value="smb">SMB network share</option></select>
+<div id="network" hidden>
+<label for="host">NAS address</label><select id="host"></select>
+<small>Only SMB servers allowed by the server administrator appear here.</small>
+<label for="share">Share name</label><input id="share" placeholder="Photos" maxlength="128">
+<label for="username">SMB username</label><input id="username" autocomplete="off" maxlength="256">
+<label for="password">SMB password</label><input id="password" type="password" autocomplete="new-password" maxlength="1024">
+<small>Use a read-only SMB account. Password is saved privately on the server; leave blank to keep the existing password for the same account.</small>
+</div>
+<label for="folder">Folder within drive or share</label>
+<input id="folder" placeholder="Leave blank for drive/share root" maxlength="1024">
+<div id="mounted">
+<button id="browse" type="button">Browse folders</button>
+<div id="directoryList"></div>
+</div>
+<label for="interval">Seconds per photo</label>
+<input type="number" id="interval" min="3" max="120" value="10" required>
+<button id="connect" type="submit">Test &amp; save connection</button>
+</form>
+<p>Only supported still images from the selected folder and subfolders are displayed. Select a dedicated TV-safe photo folder.</p>
+<button id="lock" type="button">Lock settings</button>
+</section>
+<div id="status" role="status" aria-live="polite">Unlock to configure your photo source.</div>
+</main>
+<script>
+"use strict";
+const $=id=>document.getElementById(id);
+let token="";
+function status(text){$("status").textContent=text;}
+async function request(path, options={}){
+  const response=await fetch(path,{...options,cache:"no-store",headers:{
+    "Authorization":"Bearer "+token,"Content-Type":"application/json"
+  }});
+  const result=await response.json();
+  if(!response.ok) throw new Error(typeof result.detail==="string"?result.detail:"Request failed");
+  return result;
+}
+function updateKind(){
+  const network=$("kind").value==="smb";
+  $("network").hidden=!network;
+  $("mounted").hidden=network;
+  $("host").required=network && $("enabled").checked;
+  $("share").required=network && $("enabled").checked;
+  $("directoryList").replaceChildren();
+}
+$("kind").onchange=()=>{ $("folder").value=""; updateKind(); };
+$("enabled").onchange=updateKind;
+$("unlock").onsubmit=async event=>{
+  event.preventDefault();
+  token=$("token").value;
+  $("token").value="";
+  try{
+    const result=await request("/api/settings/slideshow");
+    const s=result.source;
+    $("host").replaceChildren();
+    for(const host of result.allowed_smb_hosts){
+      const option=document.createElement("option");option.value=option.textContent=host;
+      $("host").appendChild(option);
+    }
+    $("enabled").checked=s.enabled;
+    $("kind").value=s.kind;
+    $("host").value=s.host || result.allowed_smb_hosts[0] || "";
+    $("share").value=s.share;
+    $("username").value=s.username;
+    $("password").value="";
+    $("password").placeholder=s.password_saved?"Existing password saved":"SMB password";
+    $("folder").value=s.folder;
+    $("interval").value=s.interval_seconds;
+    updateKind();
+    $("access").hidden=true;
+    $("configuration").hidden=false;
+    status("Choose a drive and folder, then test and save.");
+  }catch(error){token="";status(error.message);}
+};
+async function browse(folder){
+  try{
+    const result=await request("/api/settings/folders?folder="+encodeURIComponent(folder));
+    $("folder").value=result.folder;
+    const list=$("directoryList");list.replaceChildren();
+    const text=document.createElement("p");text.textContent="/"+result.folder;list.appendChild(text);
+    function button(name,callback){
+      const b=document.createElement("button");b.type="button";b.textContent=name;b.onclick=callback;list.appendChild(b);
+    }
+    if(result.folder)button("↑ Parent folder",()=>browse(result.folder.split("/").slice(0,-1).join("/")));
+    for(const name of result.folders) button(name,()=>browse([result.folder,name].filter(Boolean).join("/")));
+    if(!result.folders.length){const p=document.createElement("p");p.textContent="No subfolders.";list.appendChild(p);}
+  }catch(error){status(error.message);}
+}
+$("browse").onclick=()=>browse($("folder").value.trim());
+$("sourceForm").onsubmit=async event=>{
+  event.preventDefault();
+  $("connect").disabled=true;status("Testing connection…");
+  try{
+    const network=$("kind").value==="smb";
+    const source={kind:$("kind").value,enabled:$("enabled").checked,folder:$("folder").value.trim(),
+      host:network?$("host").value:"",share:network?$("share").value.trim():"",
+      username:network?$("username").value:"",password:network?$("password").value:"",
+      interval_seconds:Number($("interval").value)};
+    const result=await request("/api/settings/slideshow",{method:"POST",body:JSON.stringify(source)});
+    $("password").value="";
+    status(source.enabled?"Connected and saved: "+result.photo_count+" photos indexed.":"Slideshow disabled.");
+  }catch(error){status(error.message);}
+  finally{$("connect").disabled=false;}
+};
+$("lock").onclick=()=>{token="";$("password").value="";$("configuration").hidden=true;$("access").hidden=false;status("Settings locked.");};
+</script></body></html>

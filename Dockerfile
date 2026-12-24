@@ -5,10 +5,13 @@ WORKDIR /app
 RUN pip install --no-cache-dir \
     fastapi \
     uvicorn \
-    httpx
+    httpx \
+    smbprotocol==1.15.0 \
+    Pillow
 
 COPY server.py /app/server.py
 COPY home_redirect.py /app/home_redirect.py
+COPY slideshow.py /app/slideshow.py
 
 EXPOSE 3040
 
